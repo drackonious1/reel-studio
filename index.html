@@ -90,7 +90,7 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
   <div class="card dialog">
     <h2>Settings</h2>
     <label for="imgKeys">Keys for AI pictures</label>
-    <textarea id="imgKeys" rows="4" placeholder="Gemini keys (AQ... or AIza...) and/or a Hugging Face token (hf_...), one per line"></textarea>
+    <textarea id="imgKeys" rows="4" placeholder="Paste anything: Gemini keys (AQ... or AIza...) and/or a Hugging Face token (hf_...). Labels are fine."></textarea>
     <p class="hint" style="text-align:left">Saved in this browser only. Make pictures tries Gemini first, then Hugging Face, then draws the scene itself. The studio does not send these keys anywhere else.</p>
     <button class="btn hot" id="setClose" type="button" style="margin-top:.6rem">Close</button>
   </div>
@@ -267,8 +267,13 @@ function drawnScene(i, look) {
   return im;
 }
 
+/* Pulls real key shapes out of whatever was pasted, so labels and colons do not break them. */
 function imageKeys() {
-  return ($("imgKeys").value || "").split(/[\s,;]+/).map((s) => s.trim()).filter((s) => s.length > 10);
+  const raw = $("imgKeys").value || "";
+  const hits = raw.match(/AQ\.[A-Za-z0-9_.-]{20,}|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{20,}/g) || [];
+  const out = [];
+  for (const h of hits) if (out.indexOf(h) < 0) out.push(h);
+  return out;
 }
 $("imgKeys").addEventListener("input", () => { try { localStorage.setItem("reelstudio.imgkeys", $("imgKeys").value); } catch (e) {} });
 try { $("imgKeys").value = localStorage.getItem("reelstudio.imgkeys") || ""; } catch (e) {}
