@@ -18,7 +18,7 @@ label{display:block;font-size:.75rem;letter-spacing:.06em;color:var(--dim);text-
 input[type=text],textarea,select{width:100%;background:#0f0f18;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem;font:inherit}
 textarea{resize:vertical;min-height:5.5rem}
 input[type=range]{width:100%}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
 .btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);background:#1b1b2b;color:var(--txt);border-radius:10px;padding:.6rem .9rem;font:inherit;font-weight:600;cursor:pointer}
 .btn:hover{border-color:var(--acc)}
 .btn.hot{background:var(--hot);border-color:var(--hot);color:#18000b;width:100%;padding:.85rem}
@@ -35,7 +35,7 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
 .scene .pic img{width:34px;height:60px;object-fit:cover;border-radius:6px;display:none}
 .scene .pic img.on{display:block}
 .mini{border:1px solid var(--line);background:#1b1b2b;color:var(--txt);border-radius:8px;padding:.35rem .6rem;font-size:.82rem;cursor:pointer}
-.status{font-size:.88rem;color:var(--acc);text-align:center;min-height:1.2em}
+.status{font-size:.88rem;color:var(--acc);text-align:center;min-height:1.2em;word-break:break-word}
 </style>
 </head>
 <body>
@@ -54,8 +54,8 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
   </div>
   <label for="handle">Handle (burned into the video)</label>
   <input type="text" id="handle" value="@Drackonious1Designs">
-  <label for="imgKeys">Gemini key for pictures (kept only in this browser)</label>
-  <textarea id="imgKeys" rows="2" placeholder="Paste one or more keys, one per line"></textarea>
+  <label for="imgKeys">Gemini keys for pictures (stay in this browser)</label>
+  <textarea id="imgKeys" rows="3" placeholder="Paste one or more keys, one per line"></textarea>
   <label for="music">Music (optional)</label>
   <input type="file" id="music" accept="audio/*">
   <div id="musicName" class="hint" style="text-align:left">No music file</div>
@@ -75,7 +75,7 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
     <button class="btn" id="copyBtn">Page copy</button>
   </div>
   <div class="status" id="status">Write the reel to start.</div>
-  <div class="hint">Make pictures: AI pictures from your Gemini key, or drawn scenes when there is no key. Press Picture on a scene to use your own file. Keep this window in front while it records.</div>
+  <div class="hint">Paste Gemini keys in the box (one per line), then press Make pictures. If a key fails, the studio draws that scene instead.</div>
 </section>
 <section class="card"><div id="sceneList"></div></section>
 </main>
@@ -145,6 +145,7 @@ let play = null;
 let recording = false, activeRecorder = null, stopFlag = false;
 let musicFile = null, musicCtx = null;
 let picRun = 0;
+let picErr = "";
 
 function status(msg) { $("status").textContent = msg; }
 
@@ -251,17 +252,17 @@ function drawnScene(i, look) {
 }
 
 function imageKeys() {
-  return ($("imgKeys").value || "").split(/[\s,;]+/).map((k) => k.trim()).filter((k) => k.length > 10);
+  return ($("imgKeys").value || "").split(/[\s,;]+/).map((s) => s.trim()).filter((s) => s.length > 10);
 }
 $("imgKeys").addEventListener("input", () => { try { localStorage.setItem("reelstudio.imgkeys", $("imgKeys").value); } catch (e) {} });
 try { $("imgKeys").value = localStorage.getItem("reelstudio.imgkeys") || ""; } catch (e) {}
 
-/* One AI picture from Gemini, using the keys the user pasted. Returns null on failure. */
+/* One AI picture from Gemini. Tries the keys and model names in turn. Returns null on failure. */
 async function geminiPicture(text, i, keys) {
   const look = $("look").value || "cinematic";
   const tone = $("tone").value || "Mystery";
   const prompt = `Create a vertical 9:16 cinematic illustration for a short video. Mood: ${tone}. Colour look: ${look}. Scene: ${text} No text, no captions, no watermark, no logo.`;
-  const models = ["gemini-2.5-flash-image", "gemini-2.5-flash-image-preview", "gemini-2.0-flash-preview-image-generation"];
+  const models = ["gemini-2.5-flash-image", "gemini-2.5-flash-image-preview", "gemini-2.0-flash-image", "gemini-2.0-flash-preview-image-generation", "gemini-3-pro-image-preview"];
   for (const key of keys) {
     for (const model of models) {
       try {
@@ -270,18 +271,22 @@ async function geminiPicture(text, i, keys) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } })
         });
-        if (r.status === 404) continue;
-        if (!r.ok) break;
-        const data = await r.json();
+        const body = await r.text();
+        if (!r.ok) {
+          picErr = r.status + " " + body.replace(/\s+/g, " ").slice(0, 140);
+          if (r.status === 403 || r.status === 429 || /API key/i.test(body)) break;
+          continue;
+        }
+        let data = null;
+        try { data = JSON.parse(body); } catch (e) { continue; }
         const cand = data && data.candidates && data.candidates[0];
         const parts = (cand && cand.content && cand.content.parts) || [];
         const pic = parts.find((p) => p.inlineData && p.inlineData.data);
-        if (!pic) break;
+        if (!pic) { picErr = "No image in reply"; continue; }
         const im = new Image(); im.name = "AI " + (i + 1);
         await new Promise((res) => { im.onload = res; im.onerror = res; im.src = "data:" + (pic.inlineData.mimeType || "image/png") + ";base64," + pic.inlineData.data; });
         if (im.naturalWidth) return im;
-        break;
-      } catch (e) {}
+      } catch (e) { picErr = String(e).slice(0, 140); }
     }
   }
   return null;
@@ -293,21 +298,22 @@ async function autoPictures() {
   const run = ++picRun;
   const look = LOOKS[$("look").value] || LOOKS["Neon night"];
   const keys = imageKeys();
+  picErr = "";
   let ai = 0, drawn = 0;
   for (let i = 0; i < scenes.length; i++) {
     if (run !== picRun) return;
     status(`Making picture ${i + 1} of ${scenes.length}…`);
-    let im = keys.length ? await geminiPicture(scenes[i].text, i, keys) : null;
+    const im = keys.length ? await geminiPicture(scenes[i].text, i, keys) : null;
     if (run !== picRun) return;
-    if (im) ai++;
-    else { im = drawnScene(i, look); drawn++; }
-    scenes[i].img = im;
+    if (im) { ai++; scenes[i].img = im; }
+    else { drawn++; scenes[i].img = drawnScene(i, look); }
     renderList();
   }
   if (run !== picRun) return;
-  if (!keys.length) status("Pictures ready. The studio drew them. Paste a Gemini key to get AI pictures.");
-  else if (drawn) status(`Pictures ready. ${ai} AI, ${drawn} drawn. Check the key if AI pictures failed.`);
-  else status("Pictures ready. All made by AI.");
+  if (!keys.length) status("Pictures ready. The studio drew them. Paste a Gemini key in the box to get AI pictures.");
+  else if (!drawn) status("Pictures ready. All made by AI.");
+  else if (ai) status(`Pictures ready. ${ai} AI, ${drawn} drawn. Last error: ${picErr || "none"}`);
+  else status(`Pictures ready. Drawn by the studio. Gemini error: ${picErr || "none"}`);
 }
 
 function draw(t, index, p, gp) {
