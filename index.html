@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reel Studio</title>
+<style>
+:root{--bg:#0b0b12;--panel:#14141f;--line:#262637;--txt:#f2f2f7;--dim:#9a9ab0;--hot:#ff3d8b;--acc:#5ad1ff}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+header{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:baseline;padding:1rem 1.2rem;border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:1.35rem}
+header p{margin:0;color:var(--dim);font-size:.9rem}
+main{display:grid;grid-template-columns:minmax(260px,360px) minmax(280px,1fr) minmax(240px,320px);gap:1rem;padding:1rem;max-width:1280px;margin:0 auto}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:1rem}
+label{display:block;font-size:.75rem;letter-spacing:.06em;color:var(--dim);text-transform:uppercase;margin:.8rem 0 .3rem}
+input[type=text],textarea,select{width:100%;background:#0f0f18;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem;font:inherit}
+textarea{resize:vertical;min-height:5.5rem}
+input[type=range]{width:100%}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+.btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);background:#1b1b2b;color:var(--txt);border-radius:10px;padding:.6rem .9rem;font:inherit;font-weight:600;cursor:pointer}
+.btn:hover{border-color:var(--acc)}
+.btn.hot{background:var(--hot);border-color:var(--hot);color:#18000b;width:100%;padding:.85rem}
+.btn.rec{border-color:var(--hot);color:var(--hot)}
+.stage{display:flex;flex-direction:column;align-items:center;gap:.8rem}
+canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#000;display:block}
+.bar{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center}
+.hint{color:var(--dim);font-size:.85rem;text-align:center;margin:.5rem 0 0}
+.scene{display:grid;gap:.4rem;padding:.7rem 0;border-top:1px solid var(--line)}
+.scene:first-child{border-top:0;padding-top:0}
+.scene .no{font-size:.72rem;color:var(--dim);letter-spacing:.08em}
+.scene textarea{font-size:.92rem;min-height:3.6rem}
+.scene .pic{display:flex;align-items:center;gap:.5rem;font-size:.82rem;color:var(--dim)}
+.scene .pic img{width:34px;height:60px;object-fit:cover;border-radius:6px;display:none}
+.scene .pic img.on{display:block}
+.mini{border:1px solid var(--line);background:#1b1b2b;color:var(--txt);border-radius:8px;padding:.35rem .6rem;font-size:.82rem;cursor:pointer}
+.status{font-size:.88rem;color:var(--acc);text-align:center;min-height:1.2em}
+</style>
+</head>
+<body>
+<header><h1>Reel Studio</h1><p>Topic in. Faceless vertical reel out. No account, no key, no GPU.</p></header>
+<main>
+<section class="card">
+  <label for="topic">Topic</label>
+  <textarea id="topic">The drowned bell</textarea>
+  <div class="row">
+    <div><label for="tone">Tone</label><select id="tone"><option>Mystery</option><option>Epic</option><option>Chill</option><option>Fact</option></select></div>
+    <div><label for="count">Scenes</label><select id="count"><option>4</option><option selected>5</option><option>6</option><option>8</option></select></div>
+  </div>
+  <div class="row">
+    <div><label for="look">Look</label><select id="look"></select></div>
+    <div><label for="format">Video format</label><select id="format"><option value="auto">Auto (WebM)</option><option value="webm">WebM</option><option value="mp4">MP4 (may save an empty file)</option></select></div>
+  </div>
+  <label for="handle">Handle (burned into the video)</label>
+  <input type="text" id="handle" value="@Drackonious1Designs">
+  <label for="music">Music (optional)</label>
+  <input type="file" id="music" accept="audio/*">
+  <div id="musicName" class="hint" style="text-align:left">No music file</div>
+  <label for="vol">Music volume</label>
+  <input type="range" id="vol" min="0" max="1" step="0.05" value="0.4">
+  <label style="text-transform:none;letter-spacing:0;font-size:.88rem"><input type="checkbox" id="speak" checked> Speak in preview</label>
+  <button class="btn hot" id="generate">Write the reel</button>
+</section>
+<section class="stage">
+  <canvas id="canvas" width="1080" height="1920"></canvas>
+  <div class="bar">
+    <button class="btn" id="playBtn">Play</button>
+    <button class="btn rec" id="recBtn">Record video</button>
+    <button class="btn" id="srtBtn">Subtitles (SRT)</button>
+    <button class="btn" id="scriptBtn">Script</button>
+    <button class="btn" id="copyBtn">Page copy</button>
+  </div>
+  <div class="status" id="status">Write the reel to start.</div>
+  <div class="hint">Keep this window in front while it records. A hidden window draws no frames.</div>
+</section>
+<section class="card"><div id="sceneList"></div></section>
+</main>
+<script>
+const W = 1080, H = 1920, FPS = 30;
+const $ = (id) => document.getElementById(id);
+const canvas = $("canvas"), ctx = canvas.getContext("2d");
+
+const LOOKS = {
+  "Neon night": ["#1a0838", "#0b2b5e", "#ff4fa3", "#ff8ad8"],
+  "Deep sea": ["#04222e", "#03131c", "#27d6c2", "#7ff0e0"],
+  "Ember": ["#2a0d05", "#120604", "#ff7a2f", "#ffd166"],
+  "Violet dusk": ["#241040", "#0f0a24", "#b26bff", "#ff8ad8"],
+  "Moss": ["#0f2417", "#081310", "#8be28b", "#e5f5c8"],
+  "Mono": ["#141418", "#050506", "#ffffff", "#c9c9d6"],
+};
+for (const name of Object.keys(LOOKS)) {
+  const o = document.createElement("option"); o.textContent = name; $("look").appendChild(o);
+}
+
+const HOOKS = {
+  Mystery: [
+    (t) => `Nobody has ever fully explained ${t}.`,
+    (t) => `There is a reason ${t} stayed hidden.`,
+    (t) => `Most people walk past ${t} and never ask why.`,
+  ],
+  Epic: [
+    (t) => `Long before our time, ${t} ruled the world.`,
+    (t) => `They said ${t} was lost for good.`,
+    (t) => `One story about ${t} changed everything.`,
+  ],
+  Chill: [
+    (t) => `Take a slow breath and think about ${t}.`,
+    (t) => `Some ideas are easier to feel: ${t}.`,
+    (t) => `Here is a quiet thought about ${t}.`,
+  ],
+  Fact: [
+    (t) => `Here is one fact about ${t} most people miss.`,
+    (t) => `${t} looks simple until you check the numbers.`,
+    (t) => `The story of ${t} is stranger than it seems.`,
+  ],
+};
+const BODY = [
+  () => `Witnesses changed their story every time they spoke.`,
+  () => `The clues never added up, but they never stopped.`,
+  () => `Small things that do not fit are the ones worth keeping.`,
+  (t) => `Look closer: ${t} hides more than one door.`,
+  () => `Ask who won, then ask who wrote it down.`,
+  () => `Every answer opened a bigger question.`,
+];
+const END = [
+  (t) => `Now you know what they could not explain.`,
+  (t) => `So the next time you see ${t}, look twice.`,
+  (t) => `What do you think is really behind ${t}?`,
+];
+
+function buildLines(topic, tone, n) {
+  const hooks = HOOKS[tone] || HOOKS.Mystery;
+  const lines = [hooks[0](topic)];
+  for (let i = 1; i < n - 1; i++) lines.push(BODY[(i - 1) % BODY.length](topic));
+  if (n > 1) lines.push(END[(n - 2) % END.length](topic));
+  return lines;
+}
+
+let scenes = [];
+let play = null;
+let recording = false, activeRecorder = null, stopFlag = false;
+let musicFile = null, musicCtx = null;
+
+function status(msg) { $("status").textContent = msg; }
+
+function normHandle() {
+  let h = ($("handle").value || "").trim();
+  if (h && h[0] !== "@") h = "@" + h;
+  return h;
+}
+
+function generate() {
+  const topic = ($("topic").value || "your topic").trim();
+  const n = +$("count").value;
+  const lines = buildLines(topic, $("tone").value, n);
+  scenes = lines.map((text) => ({ text, dur: Math.max(2.4, 0.42 * text.split(/\s+/).length), img: null, t0: null, t1: null }));
+  renderList();
+  play = null;
+  status(`Wrote ${scenes.length} scenes. Edit any line, then play.`);
+}
+
+function renderList() {
+  const box = $("sceneList");
+  box.innerHTML = "";
+  scenes.forEach((s, i) => {
+    const d = document.createElement("div"); d.className = "scene";
+    const no = document.createElement("div"); no.className = "no"; no.textContent = `SCENE ${i + 1}`;
+    const ta = document.createElement("textarea"); ta.value = s.text; ta.rows = 2;
+    ta.addEventListener("input", () => { s.text = ta.value; s.dur = Math.max(2.4, 0.42 * s.text.split(/\s+/).length); });
+    const pic = document.createElement("div"); pic.className = "pic";
+    const img = document.createElement("img");
+    if (s.img) { img.src = s.img.src; img.className = "on"; }
+    const btn = document.createElement("button"); btn.className = "mini"; btn.type = "button"; btn.textContent = "Picture";
+    const name = document.createElement("span"); name.textContent = s.img ? s.img.name : "none";
+    const file = document.createElement("input"); file.type = "file"; file.accept = "image/*"; file.hidden = true;
+    btn.addEventListener("click", () => file.click());
+    file.addEventListener("change", () => {
+      const f = file.files[0]; if (!f) return;
+      const im = new Image(); im.name = f.name;
+      im.onload = () => { s.img = im; img.src = im.src; img.className = "on"; name.textContent = f.name; };
+      im.src = URL.createObjectURL(f);
+    });
+    pic.append(btn, img, name, file);
+    d.append(no, ta, pic);
+    box.appendChild(d);
+  });
+}
+
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+function chunksOf(text) {
+  const w = text.split(/\s+/).filter(Boolean), out = [];
+  for (let i = 0; i < w.length; i += 4) out.push(w.slice(i, i + 4).join(" "));
+  return out;
+}
+
+function wrap(text, maxWidth) {
+  const words = text.split(/\s+/), lines = [];
+  let cur = "";
+  for (const w of words) {
+    const test = cur ? cur + " " + w : w;
+    if (ctx.measureText(test).width > maxWidth && cur) { lines.push(cur); cur = w; }
+    else cur = test;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function draw(t, index, p, gp) {
+  const s = scenes[index];
+  if (!s) return;
+  const look = LOOKS[$("look").value] || LOOKS["Neon night"];
+  const g = ctx.createLinearGradient(0, 0, W * 0.4, H);
+  g.addColorStop(0, look[0]); g.addColorStop(1, look[1]);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const gx = W * (0.35 + 0.2 * Math.sin(t / 4000 + index)), gy = H * (0.3 + 0.12 * Math.cos(t / 5200 + index));
+  const rg = ctx.createRadialGradient(gx, gy, 0, gx, gy, W * 0.95);
+  rg.addColorStop(0, hexA(look[2], 0.5)); rg.addColorStop(1, hexA(look[2], 0));
+  ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+
+  if (s.img) {
+    const im = s.img, k = Math.max(W / im.naturalWidth, H / im.naturalHeight);
+    const w = im.naturalWidth * k, h = im.naturalHeight * k;
+    ctx.drawImage(im, (W - w) / 2, (H - h) / 2, w, h);
+    const sc = ctx.createLinearGradient(0, H * 0.3, 0, H);
+    sc.addColorStop(0, "rgba(0,0,0,0.15)"); sc.addColorStop(0.45, "rgba(0,0,0,0.45)"); sc.addColorStop(1, "rgba(0,0,0,0.8)");
+    ctx.fillStyle = sc; ctx.fillRect(0, 0, W, H);
+  }
+
+  ctx.save();
+  ctx.strokeStyle = hexA(look[2], 0.22); ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(W * 0.78, H * 0.2, 260 + 30 * Math.sin(t / 900), 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+
+  const last = index === scenes.length - 1;
+  const tag = normHandle();
+
+  ctx.textAlign = "center";
+  if (last) {
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.font = "600 44px system-ui, sans-serif";
+    ctx.fillText("FOLLOW FOR MORE", W / 2, H * 0.54);
+    ctx.fillStyle = look[2];
+    ctx.font = "900 96px system-ui, sans-serif";
+    ctx.fillText(tag, W / 2, H * 0.54 + 130);
+  } else {
+    const ch = chunksOf(s.text);
+    const part = ch[Math.min(ch.length - 1, Math.floor(p * ch.length))];
+    ctx.font = "900 86px system-ui, sans-serif";
+    ctx.shadowColor = "rgba(0,0,0,0.7)"; ctx.shadowBlur = 24; ctx.shadowOffsetY = 4;
+    ctx.fillStyle = "#ffffff";
+    const lines = wrap(part, W - 180);
+    const lh = 112, y0 = H * 0.56 - (lines.length - 1) * lh / 2;
+    lines.forEach((ln, k) => ctx.fillText(ln, W / 2, y0 + k * lh));
+    ctx.shadowColor = "transparent"; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+  }
+
+  if (tag && !last) {
+    ctx.textAlign = "right";
+    ctx.fillStyle = look[3];
+    ctx.font = "700 44px system-ui, sans-serif";
+    ctx.fillText(tag, W - 70, H - 96);
+    ctx.textAlign = "center";
+  }
+
+  ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fillRect(70, 90, W - 140, 8);
+  ctx.fillStyle = look[2]; ctx.fillRect(70, 90, (W - 140) * Math.max(0, Math.min(1, gp)), 8);
+}
+
+let voices = [];
+function loadVoices() { voices = window.speechSynthesis ? speechSynthesis.getVoices() : []; }
+if (window.speechSynthesis) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+function speak(text) {
+  if (!window.speechSynthesis || !$("speak").checked) return;
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    if (voices[0]) u.voice = voices[0];
+    u.rate = 1.02;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch (e) {}
+}
+function stopSpeech() { try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} }
+
+function beginPlay(isRec) {
+  stopSpeech();
+  const t = performance.now() + 60;
+  scenes.forEach((s) => { s.t0 = null; s.t1 = null; });
+  play = { i: 0, start: t, sceneStart: t };
+  scenes[0].t0 = 0;
+  if (!isRec) speak(scenes[0].text);
+}
+
+function finishPlay() {
+  const rec = activeRecorder;
+  play = null;
+  stopSpeech();
+  if (rec && rec.state !== "inactive") rec.stop();
+  else { recording = false; status("Done."); }
+}
+
+function tick(now) {
+  if (play && scenes.length) {
+    let s = scenes[play.i];
+    while (play && now - play.sceneStart >= s.dur * 1000) {
+      s.t1 = (now - play.start) / 1000;
+      if (play.i === scenes.length - 1) {
+        finishPlay();
+        if (!play) break;
+      } else {
+        play.i++;
+        play.sceneStart = now;
+        s = scenes[play.i];
+        s.t0 = (now - play.start) / 1000;
+        speak(s.text);
+      }
+    }
+    if (play) {
+      const cp = Math.min(1, (now - play.sceneStart) / (s.dur * 1000));
+      const total = scenes.reduce((a, x) => a + x.dur, 0) * 1000;
+      draw(now, play.i, cp, Math.min(1, (now - play.start) / total));
+    } else {
+      draw(now, scenes.length - 1, 1, 1);
+    }
+  } else if (scenes.length) {
+    draw(now, 0, 1, 1);
+  }
+  requestAnimationFrame(tick);
+}
+
+async function startMusic() {
+  stopMusic();
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  musicCtx = ac;
+  const buf = await ac.decodeAudioData(await musicFile.arrayBuffer());
+  const src = ac.createBufferSource();
+  src.buffer = buf; src.loop = true;
+  const gain = ac.createGain(); gain.gain.value = +$("vol").value;
+  const dest = ac.createMediaStreamDestination();
+  src.connect(gain); gain.connect(dest); src.start();
+  return dest.stream;
+}
+function stopMusic() {
+  if (musicCtx) { try { musicCtx.close(); } catch (e) {} musicCtx = null; }
+}
+
+function pickMime(format) {
+  const all = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4;codecs=avc1.42E01E", "video/mp4"];
+  const list = format === "webm" ? all.filter((m) => m.indexOf("webm") >= 0)
+    : format === "mp4" ? all.filter((m) => m.indexOf("mp4") >= 0)
+    : all;
+  for (const m of list) { if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m; }
+  return "";
+}
+
+async function startRecord() {
+  if (recording) {
+    stopFlag = true;
+    play = null;
+    if (activeRecorder && activeRecorder.state !== "inactive") activeRecorder.stop();
+    return;
+  }
+  if (!scenes.length) generate();
+  if (!scenes.length) return;
+  if (document.visibilityState !== "visible") { status("Open this window in front, then press Record again."); return; }
+  if (!window.MediaRecorder) { status("This browser cannot record video."); return; }
+  recording = true;
+  const mime = pickMime($("format").value);
+  const stream = canvas.captureStream(FPS);
+  let audio = null;
+  try { if (musicFile) audio = await startMusic(); } catch (e) { audio = null; status("Music file did not load. Recording without it."); }
+  const tracks = stream.getVideoTracks().slice();
+  if (audio) tracks.push(...audio.getAudioTracks());
+  const mixed = new MediaStream(tracks);
+  let rec;
+  try {
+    rec = new MediaRecorder(mixed, mime ? { mimeType: mime, videoBitsPerSecond: 8000000 } : { videoBitsPerSecond: 8000000 });
+  } catch (e) {
+    recording = false; stopMusic(); status("This browser cannot record here."); return;
+  }
+  const parts = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+  rec.onstop = () => {
+    recording = false; activeRecorder = null; stopMusic();
+    $("recBtn").textContent = "Record video";
+    const type = mime || "video/webm";
+    const blob = new Blob(parts, { type });
+    const ext = type.indexOf("mp4") >= 0 ? "mp4" : "webm";
+    if (!blob.size) {
+      if (!stopFlag) { $("format").value = "webm"; status("The browser saved an empty file. Format is now WebM. Record again and keep this window in front."); }
+      else status("Stopped. No video data.");
+      stopFlag = false;
+      return;
+    }
+    download(blob, `reel-${Date.now()}.${ext}`);
+    status(stopFlag ? `Stopped early. Saved a .${ext} file.` : `Saved a .${ext} file${audio ? " with music" : ""}.`);
+    stopFlag = false;
+  };
+  activeRecorder = rec;
+  rec.start();
+  $("recBtn").textContent = "Stop";
+  beginPlay(true);
+  status("Recording… keep this window in front.");
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden" || !recording) return;
+  stopFlag = true;
+  status("Recording stopped: this window went to the back. Keep it in front next time.");
+  play = null;
+  if (activeRecorder && activeRecorder.state !== "inactive") activeRecorder.stop();
+  stopMusic();
+});
+
+function pad(n, w = 2) { return String(n).padStart(w, "0"); }
+function ts(sec) {
+  const ms = Math.max(0, Math.round(sec * 1000));
+  const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000), r = ms % 1000;
+  return `${pad(h)}:${pad(m)}:${pad(s)},${pad(r, 3)}`;
+}
+function buildSrt() {
+  let cur = 0;
+  return scenes.map((s, i) => {
+    const est0 = cur, est1 = cur + s.dur; cur = est1;
+    const a = s.t0 != null ? s.t0 : est0;
+    const b = s.t1 != null ? s.t1 : Math.max(a + 0.5, est1);
+    return `${i + 1}\n${ts(a)} --> ${ts(b)}\n${s.text}\n`;
+  }).join("\n");
+}
+function buildScript() { return scenes.map((s) => s.text).join("\n"); }
+function buildCopy() {
+  return `${scenes[0] ? scenes[0].text : ""}\n\n${buildScript()}\n\n${normHandle()}`;
+}
+function download(blob, name) {
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+function saveText(name, text, type = "text/plain") { download(new Blob([text], { type }), name); }
+
+$("generate").addEventListener("click", generate);
+$("playBtn").addEventListener("click", () => {
+  if (!scenes.length) generate();
+  if (recording) { status("Stop the recording first."); return; }
+  if (play) { play = null; stopSpeech(); status("Stopped."); }
+  else { beginPlay(false); status("Playing…"); }
+});
+$("recBtn").addEventListener("click", startRecord);
+$("srtBtn").addEventListener("click", () => {
+  if (!scenes.length) generate();
+  if (!scenes.length) return;
+  saveText("reel.srt", buildSrt());
+  status(scenes[0].t1 != null ? "Saved reel.srt with real times." : "Saved reel.srt with estimated times.");
+});
+$("scriptBtn").addEventListener("click", () => {
+  if (!scenes.length) generate();
+  saveText("reel-script.txt", buildScript());
+  status("Saved reel-script.txt.");
+});
+$("copyBtn").addEventListener("click", () => {
+  if (!scenes.length) generate();
+  saveText("reel-page-copy.txt", buildCopy());
+  status("Saved reel-page-copy.txt.");
+});
+$("music").addEventListener("change", () => {
+  musicFile = $("music").files[0] || null;
+  $("musicName").textContent = musicFile ? musicFile.name : "No music file";
+});
+
+generate();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
