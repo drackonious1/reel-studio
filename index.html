@@ -89,9 +89,9 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
 <div class="overlay" id="setWrap" hidden>
   <div class="card dialog">
     <h2>Settings</h2>
-    <label for="imgKeys">Gemini keys for AI pictures</label>
-    <textarea id="imgKeys" rows="3" placeholder="Paste one or more keys, one per line"></textarea>
-    <p class="hint" style="text-align:left">Saved in this browser only. Make pictures uses these keys. With no key, pictures are drawn by the studio.</p>
+    <label for="imgKeys">Keys for AI pictures</label>
+    <textarea id="imgKeys" rows="4" placeholder="Gemini keys (AQ... or AIza...) and/or a Hugging Face token (hf_...), one per line"></textarea>
+    <p class="hint" style="text-align:left">Saved in this browser only. Make pictures tries Gemini first, then Hugging Face, then draws the scene itself. The studio does not send these keys anywhere else.</p>
     <button class="btn hot" id="setClose" type="button" style="margin-top:.6rem">Close</button>
   </div>
 </div>
@@ -278,11 +278,15 @@ $("setClose").addEventListener("click", () => { $("setWrap").hidden = true; });
 $("setWrap").addEventListener("click", (e) => { if (e.target === $("setWrap")) $("setWrap").hidden = true; });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("setWrap").hidden = true; });
 
-/* One AI picture from Gemini. Tries the keys and model names in turn. Returns null on failure. */
-async function geminiPicture(text, i, keys) {
+function promptFor(text) {
   const look = $("look").value || "cinematic";
   const tone = $("tone").value || "Mystery";
-  const prompt = `Create a vertical 9:16 cinematic illustration for a short video. Mood: ${tone}. Colour look: ${look}. Scene: ${text} No text, no captions, no watermark, no logo.`;
+  return `Create a vertical 9:16 cinematic illustration for a short video. Mood: ${tone}. Colour look: ${look}. Scene: ${text} No text, no captions, no watermark, no logo.`;
+}
+
+/* One AI picture from Gemini. Tries the keys and model names in turn. Returns null on failure. */
+async function geminiPicture(text, i, keys) {
+  const prompt = promptFor(text);
   const models = ["gemini-2.5-flash-image", "gemini-2.5-flash-image-preview", "gemini-2.0-flash-image", "gemini-2.0-flash-preview-image-generation", "gemini-3-pro-image-preview"];
   for (const key of keys) {
     for (const model of models) {
@@ -294,7 +298,7 @@ async function geminiPicture(text, i, keys) {
         });
         const body = await r.text();
         if (!r.ok) {
-          picErr = r.status + " " + body.replace(/\s+/g, " ").slice(0, 140);
+          picErr = "Gemini " + r.status + " " + body.replace(/\s+/g, " ").slice(0, 120);
           if (r.status === 403 || r.status === 429 || /API key/i.test(body)) break;
           continue;
         }
@@ -303,12 +307,38 @@ async function geminiPicture(text, i, keys) {
         const cand = data && data.candidates && data.candidates[0];
         const parts = (cand && cand.content && cand.content.parts) || [];
         const pic = parts.find((p) => p.inlineData && p.inlineData.data);
-        if (!pic) { picErr = "No image in reply"; continue; }
+        if (!pic) { picErr = "Gemini: no image in reply"; continue; }
         const im = new Image(); im.name = "AI " + (i + 1);
         await new Promise((res) => { im.onload = res; im.onerror = res; im.src = "data:" + (pic.inlineData.mimeType || "image/png") + ";base64," + pic.inlineData.data; });
         if (im.naturalWidth) return im;
-      } catch (e) { picErr = String(e).slice(0, 140); }
+      } catch (e) { picErr = "Gemini " + String(e).slice(0, 120); }
     }
+  }
+  return null;
+}
+
+/* One AI picture from Hugging Face (token starts with hf_). Returns null on failure. */
+async function hfPicture(text, i, tokens) {
+  const prompt = promptFor(text);
+  const endpoint = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell";
+  for (const token of tokens) {
+    try {
+      const r = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ inputs: prompt, parameters: { width: 768, height: 1344 } })
+      });
+      if (!r.ok) {
+        const t = await r.text();
+        picErr = "Hugging Face " + r.status + " " + t.replace(/\s+/g, " ").slice(0, 120);
+        continue;
+      }
+      const blob = await r.blob();
+      if (!blob.type || blob.type.indexOf("image/") !== 0) { picErr = "Hugging Face: reply is " + blob.type; continue; }
+      const im = new Image(); im.name = "AI " + (i + 1);
+      await new Promise((res) => { im.onload = res; im.onerror = res; im.src = URL.createObjectURL(blob); });
+      if (im.naturalWidth) return im;
+    } catch (e) { picErr = "Hugging Face " + String(e).slice(0, 120); }
   }
   return null;
 }
@@ -318,23 +348,32 @@ async function autoPictures() {
   if (!scenes.length) return;
   const run = ++picRun;
   const look = LOOKS[$("look").value] || LOOKS["Neon night"];
-  const keys = imageKeys();
+  const all = imageKeys();
+  const gKeys = all.filter((k) => k.indexOf("hf_") !== 0);
+  const hKeys = all.filter((k) => k.indexOf("hf_") === 0);
   picErr = "";
-  let ai = 0, drawn = 0;
+  let ai = 0, drawn = 0, geminiDead = false, hfDead = false;
   for (let i = 0; i < scenes.length; i++) {
     if (run !== picRun) return;
     status(`Making picture ${i + 1} of ${scenes.length}…`);
-    const im = keys.length ? await geminiPicture(scenes[i].text, i, keys) : null;
+    let im = null;
+    if (gKeys.length && !geminiDead) {
+      im = await geminiPicture(scenes[i].text, i, gKeys);
+      if (!im) geminiDead = true;
+    }
+    if (!im && hKeys.length && !hfDead) {
+      im = await hfPicture(scenes[i].text, i, hKeys);
+      if (!im) hfDead = true;
+    }
     if (run !== picRun) return;
     if (im) { ai++; scenes[i].img = im; }
     else { drawn++; scenes[i].img = drawnScene(i, look); }
     renderList();
   }
   if (run !== picRun) return;
-  if (!keys.length) status("Pictures ready. The studio drew them. Add Gemini keys in Settings to get AI pictures.");
+  if (!all.length) status("Pictures ready. The studio drew them. Add keys in Settings to get AI pictures.");
   else if (!drawn) status("Pictures ready. All made by AI.");
-  else if (ai) status(`Pictures ready. ${ai} AI, ${drawn} drawn. Last error: ${picErr || "none"}`);
-  else status(`Pictures ready. Drawn by the studio. Gemini error: ${picErr || "none"}`);
+  else status(`Pictures ready. ${ai} AI, ${drawn} drawn. ${picErr || "No key worked."}`);
 }
 
 function draw(t, index, p, gp) {
