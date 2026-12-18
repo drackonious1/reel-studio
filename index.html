@@ -65,6 +65,7 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
 <section class="stage">
   <canvas id="canvas" width="1080" height="1920"></canvas>
   <div class="bar">
+    <button class="btn" id="picBtn">Make pictures</button>
     <button class="btn" id="playBtn">Play</button>
     <button class="btn rec" id="recBtn">Record video</button>
     <button class="btn" id="srtBtn">Subtitles (SRT)</button>
@@ -72,7 +73,7 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
     <button class="btn" id="copyBtn">Page copy</button>
   </div>
   <div class="status" id="status">Write the reel to start.</div>
-  <div class="hint">Keep this window in front while it records. A hidden window draws no frames.</div>
+  <div class="hint">Make pictures fills every scene for you. Or press Picture on a scene to use your own file. Keep this window in front while it records.</div>
 </section>
 <section class="card"><div id="sceneList"></div></section>
 </main>
@@ -141,6 +142,7 @@ let scenes = [];
 let play = null;
 let recording = false, activeRecorder = null, stopFlag = false;
 let musicFile = null, musicCtx = null;
+let picRun = 0;
 
 function status(msg) { $("status").textContent = msg; }
 
@@ -210,6 +212,77 @@ function wrap(text, maxWidth) {
   return lines;
 }
 
+/* Draws a scene picture from the Look colours. Needs no network and no key. */
+function drawnScene(i, look) {
+  const c = document.createElement("canvas"); c.width = 540; c.height = 960;
+  const x = c.getContext("2d");
+  let seed = (i + 1) * 9301 + 49297;
+  const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+  const g = x.createLinearGradient(0, 0, 0, 960);
+  g.addColorStop(0, look[1]); g.addColorStop(0.55, look[0]); g.addColorStop(1, look[1]);
+  x.fillStyle = g; x.fillRect(0, 0, 540, 960);
+  for (let k = 0; k < 70; k++) {
+    x.fillStyle = `rgba(255,255,255,${0.2 + rnd() * 0.6})`;
+    x.beginPath(); x.arc(rnd() * 540, rnd() * 500, rnd() * 1.8 + 0.4, 0, 7); x.fill();
+  }
+  const sx = 120 + rnd() * 300, sy = 240 + rnd() * 180, sr = 50 + rnd() * 40;
+  const rg = x.createRadialGradient(sx, sy, 0, sx, sy, sr * 3.2);
+  rg.addColorStop(0, look[3]); rg.addColorStop(0.28, look[2]); rg.addColorStop(1, hexA(look[2], 0));
+  x.fillStyle = rg; x.beginPath(); x.arc(sx, sy, sr * 3.2, 0, 7); x.fill();
+  for (let l = 0; l < 4; l++) {
+    const base = 540 + l * 100 + rnd() * 30;
+    x.beginPath(); x.moveTo(0, 960); x.lineTo(0, base);
+    for (let px = 0; px <= 540; px += 30) {
+      x.lineTo(px, base + Math.sin(px / 80 + l * 2) * (20 + l * 8) - rnd() * 10);
+    }
+    x.lineTo(540, 960); x.closePath();
+    x.fillStyle = `rgba(4,6,12,${0.4 + l * 0.15})`;
+    x.fill();
+  }
+  x.fillStyle = "rgba(0,0,0,0.55)"; x.fillRect(0, 870, 540, 90);
+  for (let k = 0; k < 16; k++) {
+    x.fillStyle = hexA(look[3], 0.45 + rnd() * 0.45);
+    x.beginPath(); x.arc(rnd() * 540, 600 + rnd() * 290, 1.5 + rnd() * 2.2, 0, 7); x.fill();
+  }
+  const im = new Image(); im.name = "drawn " + (i + 1); im.src = c.toDataURL("image/png");
+  return im;
+}
+
+/* Free picture from the words, with no key. Gives null on any failure. */
+function tryRemoteImage(text, i) {
+  return new Promise((resolve) => {
+    const look = ($("look").value || "cinematic").toLowerCase();
+    const prompt = `cinematic vertical illustration, ${look} mood, no text, no words: ${text}`;
+    const url = "https://image.pollinations.ai/prompt/" + encodeURIComponent(prompt) + `?width=768&height=1365&nologo=true&seed=${(i + 1) * 137 + 7}`;
+    const im = new Image();
+    im.crossOrigin = "anonymous";
+    im.name = "auto " + (i + 1);
+    const timer = setTimeout(() => { im.src = ""; resolve(null); }, 25000);
+    im.onload = () => { clearTimeout(timer); resolve(im.naturalWidth ? im : null); };
+    im.onerror = () => { clearTimeout(timer); resolve(null); };
+    im.src = url;
+  });
+}
+
+async function autoPictures() {
+  if (!scenes.length) generate();
+  if (!scenes.length) return;
+  const run = ++picRun;
+  const look = LOOKS[$("look").value] || LOOKS["Neon night"];
+  status(`Making ${scenes.length} pictures…`);
+  const remotes = await Promise.all(scenes.map((s, i) => tryRemoteImage(s.text, i).catch(() => null)));
+  if (run !== picRun) return;
+  let drawn = 0;
+  scenes.forEach((s, i) => {
+    if (remotes[i]) s.img = remotes[i];
+    else { s.img = drawnScene(i, look); drawn++; }
+  });
+  renderList();
+  if (drawn === scenes.length) status("Pictures ready. The studio drew them from the Look colours.");
+  else if (drawn) status("Pictures ready. Some are drawn by the studio.");
+  else status("Pictures ready.");
+}
+
 function draw(t, index, p, gp) {
   const s = scenes[index];
   if (!s) return;
@@ -222,7 +295,7 @@ function draw(t, index, p, gp) {
   rg.addColorStop(0, hexA(look[2], 0.5)); rg.addColorStop(1, hexA(look[2], 0));
   ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
 
-  if (s.img) {
+  if (s.img && s.img.naturalWidth) {
     const im = s.img, k = Math.max(W / im.naturalWidth, H / im.naturalHeight);
     const w = im.naturalWidth * k, h = im.naturalHeight * k;
     ctx.drawImage(im, (W - w) / 2, (H - h) / 2, w, h);
@@ -442,6 +515,7 @@ function download(blob, name) {
 function saveText(name, text, type = "text/plain") { download(new Blob([text], { type }), name); }
 
 $("generate").addEventListener("click", generate);
+$("picBtn").addEventListener("click", autoPictures);
 $("playBtn").addEventListener("click", () => {
   if (!scenes.length) generate();
   if (recording) { status("Stop the recording first."); return; }
