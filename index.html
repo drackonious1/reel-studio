@@ -39,7 +39,7 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
 </style>
 </head>
 <body>
-<header><h1>Reel Studio</h1><p>Topic in. Faceless vertical reel out. No account, no key, no GPU.</p></header>
+<header><h1>Reel Studio</h1><p>Topic in. Faceless vertical reel out. No account, no GPU.</p></header>
 <main>
 <section class="card">
   <label for="topic">Topic</label>
@@ -54,6 +54,8 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
   </div>
   <label for="handle">Handle (burned into the video)</label>
   <input type="text" id="handle" value="@Drackonious1Designs">
+  <label for="imgKeys">Gemini key for pictures (kept only in this browser)</label>
+  <textarea id="imgKeys" rows="2" placeholder="Paste one or more keys, one per line"></textarea>
   <label for="music">Music (optional)</label>
   <input type="file" id="music" accept="audio/*">
   <div id="musicName" class="hint" style="text-align:left">No music file</div>
@@ -73,7 +75,7 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
     <button class="btn" id="copyBtn">Page copy</button>
   </div>
   <div class="status" id="status">Write the reel to start.</div>
-  <div class="hint">Make pictures fills every scene for you. Or press Picture on a scene to use your own file. Keep this window in front while it records.</div>
+  <div class="hint">Make pictures: AI pictures from your Gemini key, or drawn scenes when there is no key. Press Picture on a scene to use your own file. Keep this window in front while it records.</div>
 </section>
 <section class="card"><div id="sceneList"></div></section>
 </main>
@@ -248,20 +250,41 @@ function drawnScene(i, look) {
   return im;
 }
 
-/* Free picture from the words, with no key. Gives null on any failure. */
-function tryRemoteImage(text, i) {
-  return new Promise((resolve) => {
-    const look = ($("look").value || "cinematic").toLowerCase();
-    const prompt = `cinematic vertical illustration, ${look} mood, no text, no words: ${text}`;
-    const url = "https://image.pollinations.ai/prompt/" + encodeURIComponent(prompt) + `?width=768&height=1365&nologo=true&seed=${(i + 1) * 137 + 7}`;
-    const im = new Image();
-    im.crossOrigin = "anonymous";
-    im.name = "auto " + (i + 1);
-    const timer = setTimeout(() => { im.src = ""; resolve(null); }, 25000);
-    im.onload = () => { clearTimeout(timer); resolve(im.naturalWidth ? im : null); };
-    im.onerror = () => { clearTimeout(timer); resolve(null); };
-    im.src = url;
-  });
+function imageKeys() {
+  return ($("imgKeys").value || "").split(/[\s,;]+/).map((k) => k.trim()).filter((k) => k.length > 10);
+}
+$("imgKeys").addEventListener("input", () => { try { localStorage.setItem("reelstudio.imgkeys", $("imgKeys").value); } catch (e) {} });
+try { $("imgKeys").value = localStorage.getItem("reelstudio.imgkeys") || ""; } catch (e) {}
+
+/* One AI picture from Gemini, using the keys the user pasted. Returns null on failure. */
+async function geminiPicture(text, i, keys) {
+  const look = $("look").value || "cinematic";
+  const tone = $("tone").value || "Mystery";
+  const prompt = `Create a vertical 9:16 cinematic illustration for a short video. Mood: ${tone}. Colour look: ${look}. Scene: ${text} No text, no captions, no watermark, no logo.`;
+  const models = ["gemini-2.5-flash-image", "gemini-2.5-flash-image-preview", "gemini-2.0-flash-preview-image-generation"];
+  for (const key of keys) {
+    for (const model of models) {
+      try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } })
+        });
+        if (r.status === 404) continue;
+        if (!r.ok) break;
+        const data = await r.json();
+        const cand = data && data.candidates && data.candidates[0];
+        const parts = (cand && cand.content && cand.content.parts) || [];
+        const pic = parts.find((p) => p.inlineData && p.inlineData.data);
+        if (!pic) break;
+        const im = new Image(); im.name = "AI " + (i + 1);
+        await new Promise((res) => { im.onload = res; im.onerror = res; im.src = "data:" + (pic.inlineData.mimeType || "image/png") + ";base64," + pic.inlineData.data; });
+        if (im.naturalWidth) return im;
+        break;
+      } catch (e) {}
+    }
+  }
+  return null;
 }
 
 async function autoPictures() {
@@ -269,18 +292,22 @@ async function autoPictures() {
   if (!scenes.length) return;
   const run = ++picRun;
   const look = LOOKS[$("look").value] || LOOKS["Neon night"];
-  status(`Making ${scenes.length} pictures…`);
-  const remotes = await Promise.all(scenes.map((s, i) => tryRemoteImage(s.text, i).catch(() => null)));
+  const keys = imageKeys();
+  let ai = 0, drawn = 0;
+  for (let i = 0; i < scenes.length; i++) {
+    if (run !== picRun) return;
+    status(`Making picture ${i + 1} of ${scenes.length}…`);
+    let im = keys.length ? await geminiPicture(scenes[i].text, i, keys) : null;
+    if (run !== picRun) return;
+    if (im) ai++;
+    else { im = drawnScene(i, look); drawn++; }
+    scenes[i].img = im;
+    renderList();
+  }
   if (run !== picRun) return;
-  let drawn = 0;
-  scenes.forEach((s, i) => {
-    if (remotes[i]) s.img = remotes[i];
-    else { s.img = drawnScene(i, look); drawn++; }
-  });
-  renderList();
-  if (drawn === scenes.length) status("Pictures ready. The studio drew them from the Look colours.");
-  else if (drawn) status("Pictures ready. Some are drawn by the studio.");
-  else status("Pictures ready.");
+  if (!keys.length) status("Pictures ready. The studio drew them. Paste a Gemini key to get AI pictures.");
+  else if (drawn) status(`Pictures ready. ${ai} AI, ${drawn} drawn. Check the key if AI pictures failed.`);
+  else status("Pictures ready. All made by AI.");
 }
 
 function draw(t, index, p, gp) {
