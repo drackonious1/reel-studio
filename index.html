@@ -8,9 +8,10 @@
 :root{--bg:#0b0b12;--panel:#14141f;--line:#262637;--txt:#f2f2f7;--dim:#9a9ab0;--hot:#ff3d8b;--acc:#5ad1ff}
 *{box-sizing:border-box}
 body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt)}
-header{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:baseline;padding:1rem 1.2rem;border-bottom:1px solid var(--line)}
+header{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;padding:1rem 1.2rem;border-bottom:1px solid var(--line)}
 header h1{margin:0;font-size:1.35rem}
 header p{margin:0;color:var(--dim);font-size:.9rem}
+header .gear{margin-left:auto}
 main{display:grid;grid-template-columns:minmax(260px,360px) minmax(280px,1fr) minmax(240px,320px);gap:1rem;padding:1rem;max-width:1280px;margin:0 auto}
 @media (max-width:900px){main{grid-template-columns:1fr}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:1rem}
@@ -36,10 +37,18 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
 .scene .pic img.on{display:block}
 .mini{border:1px solid var(--line);background:#1b1b2b;color:var(--txt);border-radius:8px;padding:.35rem .6rem;font-size:.82rem;cursor:pointer}
 .status{font-size:.88rem;color:var(--acc);text-align:center;min-height:1.2em;word-break:break-word}
+.overlay{position:fixed;inset:0;background:rgba(5,5,10,.72);display:flex;align-items:center;justify-content:center;padding:1rem;z-index:10}
+.overlay[hidden]{display:none}
+.dialog{width:min(440px,100%);box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.dialog h2{margin:0 0 .2rem;font-size:1.05rem}
 </style>
 </head>
 <body>
-<header><h1>Reel Studio</h1><p>Topic in. Faceless vertical reel out. No account, no GPU.</p></header>
+<header>
+  <h1>Reel Studio</h1>
+  <p>Topic in. Faceless vertical reel out. No account, no GPU.</p>
+  <button class="btn gear" id="setBtn" type="button">Settings</button>
+</header>
 <main>
 <section class="card">
   <label for="topic">Topic</label>
@@ -54,8 +63,6 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
   </div>
   <label for="handle">Handle (burned into the video)</label>
   <input type="text" id="handle" value="@Drackonious1Designs">
-  <label for="imgKeys">Gemini keys for pictures (stay in this browser)</label>
-  <textarea id="imgKeys" rows="3" placeholder="Paste one or more keys, one per line"></textarea>
   <label for="music">Music (optional)</label>
   <input type="file" id="music" accept="audio/*">
   <div id="musicName" class="hint" style="text-align:left">No music file</div>
@@ -75,10 +82,19 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
     <button class="btn" id="copyBtn">Page copy</button>
   </div>
   <div class="status" id="status">Write the reel to start.</div>
-  <div class="hint">Paste Gemini keys in the box (one per line), then press Make pictures. If a key fails, the studio draws that scene instead.</div>
+  <div class="hint">Press Make pictures for a picture on every scene. Press Record to save the video. Keep this window in front while it records.</div>
 </section>
 <section class="card"><div id="sceneList"></div></section>
 </main>
+<div class="overlay" id="setWrap" hidden>
+  <div class="card dialog">
+    <h2>Settings</h2>
+    <label for="imgKeys">Gemini keys for AI pictures</label>
+    <textarea id="imgKeys" rows="3" placeholder="Paste one or more keys, one per line"></textarea>
+    <p class="hint" style="text-align:left">Saved in this browser only. Make pictures uses these keys. With no key, pictures are drawn by the studio.</p>
+    <button class="btn hot" id="setClose" type="button" style="margin-top:.6rem">Close</button>
+  </div>
+</div>
 <script>
 const W = 1080, H = 1920, FPS = 30;
 const $ = (id) => document.getElementById(id);
@@ -257,6 +273,11 @@ function imageKeys() {
 $("imgKeys").addEventListener("input", () => { try { localStorage.setItem("reelstudio.imgkeys", $("imgKeys").value); } catch (e) {} });
 try { $("imgKeys").value = localStorage.getItem("reelstudio.imgkeys") || ""; } catch (e) {}
 
+$("setBtn").addEventListener("click", () => { $("setWrap").hidden = false; });
+$("setClose").addEventListener("click", () => { $("setWrap").hidden = true; });
+$("setWrap").addEventListener("click", (e) => { if (e.target === $("setWrap")) $("setWrap").hidden = true; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("setWrap").hidden = true; });
+
 /* One AI picture from Gemini. Tries the keys and model names in turn. Returns null on failure. */
 async function geminiPicture(text, i, keys) {
   const look = $("look").value || "cinematic";
@@ -310,7 +331,7 @@ async function autoPictures() {
     renderList();
   }
   if (run !== picRun) return;
-  if (!keys.length) status("Pictures ready. The studio drew them. Paste a Gemini key in the box to get AI pictures.");
+  if (!keys.length) status("Pictures ready. The studio drew them. Add Gemini keys in Settings to get AI pictures.");
   else if (!drawn) status("Pictures ready. All made by AI.");
   else if (ai) status(`Pictures ready. ${ai} AI, ${drawn} drawn. Last error: ${picErr || "none"}`);
   else status(`Pictures ready. Drawn by the studio. Gemini error: ${picErr || "none"}`);
