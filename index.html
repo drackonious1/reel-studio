@@ -160,7 +160,7 @@ function buildLines(topic, tone, n) {
 
 let scenes = [];
 let play = null;
-let recording = false, activeRecorder = null, stopFlag = false;
+let recording = false, activeRecorder = null, stopFlag = false, recWatch = null;
 let musicFile = null, musicCtx = null;
 let picRun = 0;
 let picErr = "";
@@ -587,39 +587,52 @@ function beginPlay(isRec) {
   if (!isRec) speak(scenes[0].text);
 }
 
+function clearWatch() { if (recWatch) { clearTimeout(recWatch); recWatch = null; } }
+
 function finishPlay() {
   const rec = activeRecorder;
   play = null;
   stopSpeech();
-  if (rec && rec.state !== "inactive") rec.stop();
-  else { recording = false; status("Done."); }
+  clearWatch();
+  if (rec && rec.state !== "inactive") {
+    try { rec.stop(); }
+    catch (e) { recording = false; activeRecorder = null; status("Stop failed: " + String(e).slice(0, 100)); }
+  } else {
+    recording = false;
+    status("Done.");
+  }
 }
 
 function tick(now) {
-  if (play && scenes.length) {
-    let s = scenes[play.i];
-    while (play && now - play.sceneStart >= s.dur * 1000) {
-      s.t1 = (now - play.start) / 1000;
-      if (play.i === scenes.length - 1) {
-        finishPlay();
-        if (!play) break;
-      } else {
-        play.i++;
-        play.sceneStart = now;
-        s = scenes[play.i];
-        s.t0 = (now - play.start) / 1000;
-        speak(s.text);
+  try {
+    if (play && scenes.length) {
+      let s = scenes[play.i];
+      while (play && now - play.sceneStart >= s.dur * 1000) {
+        s.t1 = (now - play.start) / 1000;
+        if (play.i === scenes.length - 1) {
+          finishPlay();
+          if (!play) break;
+        } else {
+          play.i++;
+          play.sceneStart = now;
+          s = scenes[play.i];
+          s.t0 = (now - play.start) / 1000;
+          if (!recording) speak(s.text);
+        }
       }
+      if (play) {
+        const cp = Math.min(1, (now - play.sceneStart) / (s.dur * 1000));
+        const total = scenes.reduce((a, x) => a + x.dur, 0) * 1000;
+        draw(now, play.i, cp, Math.min(1, (now - play.start) / total));
+        if (recording) status(`Recording… keep this window in front. ${Math.max(0, Math.floor((now - play.start) / 1000))} s of ${Math.ceil(total / 1000)} s.`);
+      } else {
+        draw(now, scenes.length - 1, 1, 1);
+      }
+    } else if (scenes.length) {
+      draw(now, 0, 1, 1);
     }
-    if (play) {
-      const cp = Math.min(1, (now - play.sceneStart) / (s.dur * 1000));
-      const total = scenes.reduce((a, x) => a + x.dur, 0) * 1000;
-      draw(now, play.i, cp, Math.min(1, (now - play.start) / total));
-    } else {
-      draw(now, scenes.length - 1, 1, 1);
-    }
-  } else if (scenes.length) {
-    draw(now, 0, 1, 1);
+  } catch (e) {
+    status("Draw error: " + String(e).slice(0, 120));
   }
   requestAnimationFrame(tick);
 }
@@ -653,6 +666,7 @@ async function startRecord() {
   if (recording) {
     stopFlag = true;
     play = null;
+    clearWatch();
     if (activeRecorder && activeRecorder.state !== "inactive") activeRecorder.stop();
     return;
   }
@@ -675,6 +689,7 @@ async function startRecord() {
   const parts = [];
   rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
   rec.onstop = () => {
+    clearWatch();
     recording = false; activeRecorder = null; stopMusic();
     $("recBtn").textContent = "Record video";
     const type = mime || "video/webm";
@@ -692,10 +707,13 @@ async function startRecord() {
     stopFlag = false;
   };
   activeRecorder = rec;
-  rec.start();
+  try { rec.start(); }
+  catch (e) { recording = false; activeRecorder = null; stopMusic(); status("Record start failed: " + String(e).slice(0, 100)); return; }
   $("recBtn").textContent = "Stop";
   beginPlay(true);
   status("Recording… keep this window in front.");
+  const totalMs = scenes.reduce((a, x) => a + x.dur, 0) * 1000 + 2500;
+  recWatch = setTimeout(() => { if (recording) finishPlay(); }, totalMs);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -703,6 +721,7 @@ document.addEventListener("visibilitychange", () => {
   stopFlag = true;
   status("Recording stopped: this window went to the back. Keep it in front next time.");
   play = null;
+  clearWatch();
   if (activeRecorder && activeRecorder.state !== "inactive") activeRecorder.stop();
   stopMusic();
 });
