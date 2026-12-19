@@ -51,7 +51,7 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
 </header>
 <main>
 <section class="card">
-<label for="topic">Topic</label>
+  <label for="topic">Topic</label>
   <textarea id="topic">The drowned bell</textarea>
   <div class="row">
     <div><label for="tone">Tone</label><select id="tone"><option>Mystery</option><option>Epic</option><option>Chill</option><option>Fact</option></select></div>
@@ -89,9 +89,9 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
 <div class="overlay" id="setWrap" hidden>
   <div class="card dialog">
     <h2>Settings</h2>
-    <label for="imgKeys">Keys for AI pictures</label>
+    <label for="imgKeys">Keys for AI pictures (optional)</label>
     <textarea id="imgKeys" rows="4" placeholder="Paste anything: Gemini keys (AQ... or AIza...) and/or a Hugging Face token (hf_...). Labels are fine."></textarea>
-    <p class="hint" style="text-align:left">Saved in this browser only. Make pictures tries Gemini first, then Hugging Face, then draws the scene itself. The studio does not send these keys anywhere else.</p>
+    <p class="hint" style="text-align:left">Saved in this browser only. Make pictures tries Gemini first, then Hugging Face, then a free picture service that needs no key, then draws the scene itself."></p>
     <button class="btn hot" id="setClose" type="button" style="margin-top:.6rem">Close</button>
   </div>
 </div>
@@ -287,7 +287,8 @@ function promptFor(text) {
   return `Create a vertical 9:16 cinematic illustration for a short video. Mood: ${tone}. Colour look: ${look}. Scene: ${text} No text, no captions, no watermark, no logo.`;
 }
 
-/* One AI picture from Gemini. Tries the keys and model names in turn. Returns null on failure. */
+/* One AI picture from Gemini.
+Tries the keys and model names in turn. Returns null on failure. */
 async function geminiPicture(text, i, keys) {
   const prompt = promptFor(text);
   const models = ["gemini-2.5-flash-image", "gemini-2.5-flash-image-preview", "gemini-2.0-flash-image", "gemini-2.0-flash-preview-image-generation", "gemini-3-pro-image-preview"];
@@ -364,6 +365,46 @@ async function hfPicture(text, i, tokens) {
   return null;
 }
 
+/* One free AI picture from Pollinations. No key and no account.
+The free route makes one picture per 45 s per IP, so this waits between pictures. */
+let lastPoll = 0;
+function waitMs(ms) { return new Promise((r) => setTimeout(r, ms)); }
+async function pollPicture(text, i) {
+  const seed = Math.floor(Math.random() * 1000000);
+  const url = "https://image.pollinations.ai/prompt/" + encodeURIComponent(promptFor(text)) + "?width=768&height=1344&seed=" + seed;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const gap = lastPoll + 46000 - Date.now();
+    if (gap > 0) {
+      status(`Waiting ${Math.ceil(gap / 1000)} s for the free picture service…`);
+      await waitMs(gap);
+    }
+    status(`Making picture ${i + 1} with the free service…`);
+    try {
+      const r = await fetch(url);
+      lastPoll = Date.now();
+      if (r.status === 402 || r.status === 429 || r.status === 503) {
+        const ra = parseInt(r.headers.get("retry-after") || "", 10);
+        picErr = "Pollinations " + r.status;
+        await waitMs(Math.max(5, isNaN(ra) ? 45 : ra) * 1000);
+        continue;
+      }
+      if (!r.ok) {
+        const t = await r.text();
+        picErr = "Pollinations " + r.status + " " + t.replace(/\s+/g, " ").slice(0, 90);
+        return null;
+      }
+      const blob = await r.blob();
+      if (!blob.type || blob.type.indexOf("image/") !== 0) { picErr = "Pollinations sent " + (blob.type || "no type"); return null; }
+      const im = new Image(); im.name = "AI " + (i + 1);
+      await new Promise((res) => { im.onload = res; im.onerror = res; im.src = URL.createObjectURL(blob); });
+      if (im.naturalWidth) { picErr = ""; return im; }
+      picErr = "Pollinations sent no image";
+      return null;
+    } catch (e) { picErr = "Pollinations " + String(e).slice(0, 90); return null; }
+  }
+  return null;
+}
+
 async function autoPictures() {
   if (!scenes.length) generate();
   if (!scenes.length) return;
@@ -373,19 +414,25 @@ async function autoPictures() {
   const gKeys = all.filter((k) => k.indexOf("hf_") !== 0);
   const hKeys = all.filter((k) => k.indexOf("hf_") === 0);
   picErr = "";
-  let gErr = "", hErr = "";
+  let gErr = "", hErr = "", pErr = "";
   let ai = 0, drawn = 0, geminiDead = false, hfDead = false;
+  if (all.length && !gKeys.length) gErr = "Gemini: no key in Settings";
   for (let i = 0; i < scenes.length; i++) {
     if (run !== picRun) return;
-    status(`Making picture ${i + 1} of ${scenes.length}…`);
     let im = null;
     if (gKeys.length && !geminiDead) {
+      status(`Making picture ${i + 1} of ${scenes.length} with Gemini…`);
       im = await geminiPicture(scenes[i].text, i, gKeys);
       if (!im) { geminiDead = true; gErr = "Gemini: " + (picErr || "failed"); }
     }
     if (!im && hKeys.length && !hfDead) {
+      status(`Making picture ${i + 1} of ${scenes.length} with Hugging Face…`);
       im = await hfPicture(scenes[i].text, i, hKeys);
       if (!im) { hfDead = true; hErr = "Hugging Face: " + (picErr || "failed"); }
+    }
+    if (!im) {
+      im = await pollPicture(scenes[i].text, i);
+      if (!im) pErr = "Free pictures: " + (picErr || "failed");
     }
     if (run !== picRun) return;
     if (im) { ai++; scenes[i].img = im; }
@@ -393,10 +440,9 @@ async function autoPictures() {
     renderList();
   }
   if (run !== picRun) return;
-  const why = [gErr, hErr].filter(Boolean).join(" | ");
-  if (!all.length) status("Pictures ready. The studio drew them. Add keys in Settings to get AI pictures.");
-  else if (!drawn) status("Pictures ready. All made by AI.");
-  else status(`Pictures ready. ${ai} AI, ${drawn} drawn. ${why || "No key worked."}`);
+  const why = [gErr, hErr, pErr].filter(Boolean).join(" | ");
+  if (!drawn) status("Pictures ready. All made by AI.");
+  else status(`Pictures ready. ${ai} AI, ${drawn} drawn. ${why || "No picture service worked."}`);
 }
 
 function draw(t, index, p, gp) {
@@ -439,7 +485,8 @@ function draw(t, index, p, gp) {
     const ch = chunksOf(s.text);
     const part = ch[Math.min(ch.length - 1, Math.floor(p * ch.length))];
     ctx.font = "900 86px system-ui, sans-serif";
-    ctx.shadowColor = "rgba(0,0,0,0.7)"; ctx.shadowBlur = 24; ctx.shadowOffsetY = 4;
+    ctx.shadowColor = "rgba(0,0,0,0.7)";
+    ctx.shadowBlur = 24; ctx.shadowOffsetY = 4;
     ctx.fillStyle = "#ffffff";
     const lines = wrap(part, W - 180);
     const lh = 112, y0 = H * 0.56 - (lines.length - 1) * lh / 2;
@@ -577,8 +624,9 @@ async function startRecord() {
     const blob = new Blob(parts, { type });
     const ext = type.indexOf("mp4") >= 0 ? "mp4" : "webm";
     if (!blob.size) {
-      if (!stopFlag) { $("format").value = "webm"; status("The browser saved an empty file. Format is now WebM. Record again and keep this window in front."); }
-      else status("Stopped. No video data.");
+      if (!stopFlag) {
+        $("format").value = "webm"; status("The browser saved an empty file. Format is now WebM. Record again and keep this window in front.");
+      } else status("Stopped. No video data.");
       stopFlag = false;
       return;
     }
@@ -627,7 +675,6 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 function saveText(name, text, type = "text/plain") { download(new Blob([text], { type }), name); }
-
 $("generate").addEventListener("click", generate);
 $("picBtn").addEventListener("click", autoPictures);
 $("playBtn").addEventListener("click", () => {
