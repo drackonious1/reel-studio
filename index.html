@@ -51,7 +51,7 @@ canvas{width:min(100%,320px);aspect-ratio:9/16;border-radius:18px;background:#00
 </header>
 <main>
 <section class="card">
-  <label for="topic">Topic</label>
+<label for="topic">Topic</label>
   <textarea id="topic">The drowned bell</textarea>
   <div class="row">
     <div><label for="tone">Tone</label><select id="tone"><option>Mystery</option><option>Epic</option><option>Chill</option><option>Fact</option></select></div>
@@ -192,7 +192,8 @@ function renderList() {
     const pic = document.createElement("div"); pic.className = "pic";
     const img = document.createElement("img");
     if (s.img) { img.src = s.img.src; img.className = "on"; }
-    const btn = document.createElement("button"); btn.className = "mini"; btn.type = "button"; btn.textContent = "Picture";
+    const btn = document.createElement("button"); btn.className = "mini";
+    btn.type = "button"; btn.textContent = "Picture";
     const name = document.createElement("span"); name.textContent = s.img ? s.img.name : "none";
     const file = document.createElement("input"); file.type = "file"; file.accept = "image/*"; file.hidden = true;
     btn.addEventListener("click", () => file.click());
@@ -218,7 +219,6 @@ function chunksOf(text) {
   for (let i = 0; i < w.length; i += 4) out.push(w.slice(i, i + 4).join(" "));
   return out;
 }
-
 function wrap(text, maxWidth) {
   const words = text.split(/\s+/), lines = [];
   let cur = "";
@@ -230,7 +230,6 @@ function wrap(text, maxWidth) {
   if (cur) lines.push(cur);
   return lines;
 }
-
 /* Draws a scene picture from the Look colours. Needs no network and no key. */
 function drawnScene(i, look) {
   const c = document.createElement("canvas"); c.width = 540; c.height = 960;
@@ -277,7 +276,6 @@ function imageKeys() {
 }
 $("imgKeys").addEventListener("input", () => { try { localStorage.setItem("reelstudio.imgkeys", $("imgKeys").value); } catch (e) {} });
 try { $("imgKeys").value = localStorage.getItem("reelstudio.imgkeys") || ""; } catch (e) {}
-
 $("setBtn").addEventListener("click", () => { $("setWrap").hidden = false; });
 $("setClose").addEventListener("click", () => { $("setWrap").hidden = true; });
 $("setWrap").addEventListener("click", (e) => { if (e.target === $("setWrap")) $("setWrap").hidden = true; });
@@ -303,7 +301,7 @@ async function geminiPicture(text, i, keys) {
         });
         const body = await r.text();
         if (!r.ok) {
-          picErr = "Gemini " + r.status + " " + body.replace(/\s+/g, " ").slice(0, 120);
+          picErr = r.status + " " + body.replace(/\s+/g, " ").slice(0, 140);
           if (r.status === 403 || r.status === 429 || /API key/i.test(body)) break;
           continue;
         }
@@ -312,38 +310,56 @@ async function geminiPicture(text, i, keys) {
         const cand = data && data.candidates && data.candidates[0];
         const parts = (cand && cand.content && cand.content.parts) || [];
         const pic = parts.find((p) => p.inlineData && p.inlineData.data);
-        if (!pic) { picErr = "Gemini: no image in reply"; continue; }
+        if (!pic) { picErr = "no image in reply"; continue; }
         const im = new Image(); im.name = "AI " + (i + 1);
         await new Promise((res) => { im.onload = res; im.onerror = res; im.src = "data:" + (pic.inlineData.mimeType || "image/png") + ";base64," + pic.inlineData.data; });
         if (im.naturalWidth) return im;
-      } catch (e) { picErr = "Gemini " + String(e).slice(0, 120); }
+      } catch (e) { picErr = String(e).slice(0, 140); }
     }
   }
   return null;
 }
 
-/* One AI picture from Hugging Face (token starts with hf_). Returns null on failure. */
+/* One AI picture from Hugging Face (token starts with hf_). Tries the current image models in turn. Returns null on failure. */
 async function hfPicture(text, i, tokens) {
   const prompt = promptFor(text);
-  const endpoint = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell";
+  const models = [
+    "stabilityai/stable-diffusion-3-medium-diffusers",
+    "stabilityai/stable-diffusion-3.5-large",
+    "ByteDance/Hyper-SD",
+    "Qwen/Qwen-Image",
+    "black-forest-labs/FLUX.1-Krea-dev",
+    "black-forest-labs/FLUX.1-dev",
+  ];
   for (const token of tokens) {
-    try {
-      const r = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
-        body: JSON.stringify({ inputs: prompt, parameters: { width: 768, height: 1344 } })
-      });
-      if (!r.ok) {
-        const t = await r.text();
-        picErr = "Hugging Face " + r.status + " " + t.replace(/\s+/g, " ").slice(0, 120);
-        continue;
-      }
-      const blob = await r.blob();
-      if (!blob.type || blob.type.indexOf("image/") !== 0) { picErr = "Hugging Face: reply is " + blob.type; continue; }
-      const im = new Image(); im.name = "AI " + (i + 1);
-      await new Promise((res) => { im.onload = res; im.onerror = res; im.src = URL.createObjectURL(blob); });
-      if (im.naturalWidth) return im;
-    } catch (e) { picErr = "Hugging Face " + String(e).slice(0, 120); }
+    const notes = [];
+    for (const model of models) {
+      try {
+        const url = "https://router.huggingface.co/hf-inference/models/" + model;
+        const send = (extra) => fetch(url, {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify(Object.assign({ inputs: prompt }, extra))
+        });
+        let r = await send({ parameters: { width: 768, height: 1344 } });
+        if (r.status === 400 || r.status === 422) r = await send({});
+        if (!r.ok) {
+          const t = await r.text();
+          const short = model.split("/")[1] + " " + r.status;
+          notes.push(short);
+          picErr = notes.join(", ") + " " + t.replace(/\s+/g, " ").slice(0, 90);
+          if (r.status === 401 || r.status === 402 || r.status === 403 || r.status === 429) break;
+          continue;
+        }
+        const blob = await r.blob();
+        if (!blob.type || blob.type.indexOf("image/") !== 0) { notes.push(model.split("/")[1] + " gave " + blob.type); picErr = notes.join(", "); continue; }
+        const im = new Image(); im.name = "AI " + (i + 1);
+        await new Promise((res) => { im.onload = res; im.onerror = res; im.src = URL.createObjectURL(blob); });
+        if (im.naturalWidth) return im;
+        notes.push(model.split("/")[1] + " sent no image");
+      } catch (e) { notes.push(String(e).slice(0, 80)); }
+      picErr = notes.join(", ");
+    }
   }
   return null;
 }
@@ -357,6 +373,7 @@ async function autoPictures() {
   const gKeys = all.filter((k) => k.indexOf("hf_") !== 0);
   const hKeys = all.filter((k) => k.indexOf("hf_") === 0);
   picErr = "";
+  let gErr = "", hErr = "";
   let ai = 0, drawn = 0, geminiDead = false, hfDead = false;
   for (let i = 0; i < scenes.length; i++) {
     if (run !== picRun) return;
@@ -364,11 +381,11 @@ async function autoPictures() {
     let im = null;
     if (gKeys.length && !geminiDead) {
       im = await geminiPicture(scenes[i].text, i, gKeys);
-      if (!im) geminiDead = true;
+      if (!im) { geminiDead = true; gErr = "Gemini: " + (picErr || "failed"); }
     }
     if (!im && hKeys.length && !hfDead) {
       im = await hfPicture(scenes[i].text, i, hKeys);
-      if (!im) hfDead = true;
+      if (!im) { hfDead = true; hErr = "Hugging Face: " + (picErr || "failed"); }
     }
     if (run !== picRun) return;
     if (im) { ai++; scenes[i].img = im; }
@@ -376,9 +393,10 @@ async function autoPictures() {
     renderList();
   }
   if (run !== picRun) return;
+  const why = [gErr, hErr].filter(Boolean).join(" | ");
   if (!all.length) status("Pictures ready. The studio drew them. Add keys in Settings to get AI pictures.");
   else if (!drawn) status("Pictures ready. All made by AI.");
-  else status(`Pictures ready. ${ai} AI, ${drawn} drawn. ${picErr || "No key worked."}`);
+  else status(`Pictures ready. ${ai} AI, ${drawn} drawn. ${why || "No key worked."}`);
 }
 
 function draw(t, index, p, gp) {
@@ -401,7 +419,6 @@ function draw(t, index, p, gp) {
     sc.addColorStop(0, "rgba(0,0,0,0.15)"); sc.addColorStop(0.45, "rgba(0,0,0,0.45)"); sc.addColorStop(1, "rgba(0,0,0,0.8)");
     ctx.fillStyle = sc; ctx.fillRect(0, 0, W, H);
   }
-
   ctx.save();
   ctx.strokeStyle = hexA(look[2], 0.22); ctx.lineWidth = 4;
   ctx.beginPath(); ctx.arc(W * 0.78, H * 0.2, 260 + 30 * Math.sin(t / 900), 0, Math.PI * 2); ctx.stroke();
@@ -438,7 +455,8 @@ function draw(t, index, p, gp) {
     ctx.textAlign = "center";
   }
 
-  ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fillRect(70, 90, W - 140, 8);
+  ctx.fillStyle = "rgba(255,255,255,0.18)";
+  ctx.fillRect(70, 90, W - 140, 8);
   ctx.fillStyle = look[2]; ctx.fillRect(70, 90, (W - 140) * Math.max(0, Math.min(1, gp)), 8);
 }
 
@@ -549,9 +567,7 @@ async function startRecord() {
   let rec;
   try {
     rec = new MediaRecorder(mixed, mime ? { mimeType: mime, videoBitsPerSecond: 8000000 } : { videoBitsPerSecond: 8000000 });
-  } catch (e) {
-    recording = false; stopMusic(); status("This browser cannot record here."); return;
-  }
+  } catch (e) { recording = false; stopMusic(); status("This browser cannot record here."); return; }
   const parts = [];
   rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
   rec.onstop = () => {
